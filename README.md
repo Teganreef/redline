@@ -20,14 +20,26 @@ Position based comparison does not work here. One deleted sentence shifts every 
 
 Word level diffing with difflib inside every modified pair, producing the exact tokens that changed for red and green rendering.
 
+## Results
+
+First live run: 10 companies processed in 5.5 minutes, 1,963 changed sentences stored. Repeat runs skip already-processed filings and finish in about 30 seconds.
+
+Watchlist: AAPL, MSFT, GOOGL, NVDA, IONQ, CEG, VST, ZS, SOFI, AVAV
+
+## Known limitations
+
+- Materiality scoring doesn't rank well yet: every added or deleted sentence scores the maximum, so about 130 changes tie.
+- Heavily reworded sentences (under 70% similarity) can show up as a delete plus an add instead of one modification.
+- Edge cases like 20-F filers and 10-K/A amendments are covered by fixture tests but haven't appeared in a live run yet.
+
 ## Stack
 
-Python, edgartools, pysbd, rapidfuzz, difflib, pytest
+Python, edgartools, pysbd, rapidfuzz, difflib, PostgreSQL (Supabase), GitHub Actions, pytest
 
 ## Status
 
-Built: EDGAR ingestion, normalization, sentence segmentation, sentence alignment and classification, word level diffing, materiality scoring for all four change types (unchanged, modified, added, deleted), Item 1A extraction with a fallback chain (edgartools object attribute, then regex, then flag for manual review), a Supabase schema and client for storing filing metadata and changed sentences only, and a `run_poll.py` orchestrator wired to the ten-ticker watchlist and a GitHub Actions cron job on the free tier. Verified against Apple's 2024 and 2025 10-K filings, plus fixture-backed tests for 10-K/A amendments superseding the original, 10-Q risk factors incorporated by reference, IPO-year companies with no prior filing, and 20-F foreign private issuers.
+**Live.** Runs every 30 minutes on a GitHub Actions cron (free tier), storing filing metadata and changed sentences in Supabase. 27 unit tests passing.
 
-Not yet run end to end against live EDGAR data for the full watchlist — `run_poll.py` has not been exercised outside of fixtures and unit tests, and no Supabase project has been provisioned or verified against yet.
+**Built:** EDGAR ingestion, normalization, sentence segmentation, alignment and classification, word-level diffing, materiality scoring, Item 1A extraction with a fallback chain (edgartools attribute, then regex, then flag for manual review), and idempotent runs keyed on accession numbers. Fixture-backed tests cover 10-K/A amendments, 10-Q risk factors incorporated by reference, IPO-year companies with no prior filing, and 20-F foreign filers.
 
-Not built: card rendering, automated posting (Discord/X). Explicitly out of scope for now.
+**Out of scope:** card rendering and automated posting to Discord/X.
