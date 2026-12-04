@@ -1,5 +1,6 @@
 import re
 
+
 def strip_repeated_lines(text, min_repeats=3):
     """
     Page headers/footers (e.g. "Apple Inc. | 2025 Form 10-K | 6") repeat
@@ -24,42 +25,18 @@ def strip_repeated_lines(text, min_repeats=3):
     kept = [line for line in lines if template(line) not in repeated_templates]
     return "\n".join(kept)
 
+
 def clean_section(text):
-    text = text.replace("\xad","") #cleaning soft hypen chracter in document
-    text = text.replace("\xa0"," ") #cleaning non breaking space in document
+    text = text.replace("\xad", "")   # soft hyphens
+    text = text.replace("\xa0", " ")  # non-breaking spaces
 
-    text = text.replace("\u201c",'"') #replacing the symbol characters in documents wiht actual symbols
-    text = text.replace("\u201d",'"')
-    text = text.replace("\u2018","'")
-    text = text.replace("\u2019","'")
+    # curly quotes to straight ones, so a quote style change isn't a "change"
+    text = text.replace("\u201c", '"')
+    text = text.replace("\u201d", '"')
+    text = text.replace("\u2018", "'")
+    text = text.replace("\u2019", "'")
 
-    text = strip_repeated_lines(text) # remove any line (header/footer) that repeats across pages, regardless of company
-    text = re.sub(r"\s+"," ", text) # taking a regex module and grouping spacing to remove any extra spaces
+    text = strip_repeated_lines(text)  # page headers and footers
+    text = re.sub(r"\s+", " ", text)   # collapse all whitespace, including newlines
 
-    text = text.strip()
-
-    return text # returned clean txt
-
-if __name__ == "__main__":
-
-    with open("tests/fixtures/aapl_10k_2025_risk_factors.txt", "r") as f: #opening file as read option and attacthing to varible 
-        data = f.read()
-
-    cleaned = clean_section(data) # using clean function to clean data 
-
-    print("RAW", data[:300]) #raw version data
-    print("CLEANED", cleaned[:300]) #cleaned version of data 
-
-    print("Cleaned text length:", len(cleaned))
-    print("Middle chunk:", cleaned[30000:30500])
-    print("'Form 10-K' count:", cleaned.count("Form 10-K"))
-    
-    index = cleaned.find("Form 10-K")
-    print("First occurrence context:", cleaned[index-100:index+100])
-
-    second_index = cleaned.find("Form 10-K", index + 1)
-    print("Second occurrence context:", cleaned[second_index-100:second_index+100])
-
-
-
-    
+    return text.strip()

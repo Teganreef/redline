@@ -43,3 +43,16 @@ def test_returns_none_for_manual_review_when_both_fail():
     tenk = FakeTenK(raise_attr_error=True)
     result = extract_item_1a(tenk_obj=tenk, full_text="no item 1a markers in here at all")
     assert result is None
+
+
+def test_regex_skips_table_of_contents_entry():
+    # the contents page lists "Item 1A ... Item 1B" with only a page number
+    # between them; the real section comes later and is much longer
+    full_text = (
+        "Item 1A. Risk Factors 5\nItem 1B. Unresolved Staff Comments 20\n"
+        "Item 1. Business\nWe make widgets.\n"
+        "Item 1A. Risk Factors\nDemand for our products could decline.\n"
+        "Item 1B. Unresolved Staff Comments\nNone."
+    )
+    result = extract_item_1a(tenk_obj=None, full_text=full_text)
+    assert result == "Demand for our products could decline."

@@ -1,52 +1,60 @@
+import difflib
+
 import pysbd
 from rapidfuzz import fuzz, process
-import difflib
+
 from ingest.materiality import score_change, score_added_or_deleted
 
-from ingest.normalize import clean_section # taking the clean sections into this file
+UNCHANGED_AT = 95  # similarity at or above this is the same sentence
+MODIFIED_AT = 70   # between this and UNCHANGED_AT the sentence was reworded
+
 
 def split_sentences(text):
-    segmenter = pysbd.Segmenter(language="en" , clean=False) # using pysbd module to segment out the text
-    sentences = segmenter.segment(text)
-    return sentences
+    # pysbd instead of splitting on periods, so "U.S." and "Inc." don't end a sentence
+    segmenter = pysbd.Segmenter(language="en", clean=False)
+    return segmenter.segment(text)
 
-def load_and_split(filepath): #this cleans and splits setences into one clean function
-    with open(filepath, "r") as f:
-        raw = f.read()
-    cleaned = clean_section(raw)
-    sentences = split_sentences(cleaned)
-    return sentences
+
+def word_diff(old_sentence, new_sentence):
+    """
+    Word-level changes between two versions of a sentence, as a list of
+    {"removed": ..., "added": ...} pairs. Either side can be empty when
+    words were only inserted or only deleted.
+    """
+    old_words = old_sentence.split()
+    new_words = new_sentence.split()
+    matcher = difflib.SequenceMatcher(None, old_words, new_words)
+    return [
+        {"removed": " ".join(old_words[i1:i2]), "added": " ".join(new_words[j1:j2])}
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes()
+        if tag != "equal"
+    ]
 
 
 def classify_and_score(old_sentences, new_sentences):
     """
-    Same alignment/classification logic as the original script version,
-    pulled into a function so run_poll.py can call it against live filings.
+    Align the old filing's sentences with the new one's and classify each as
+    unchanged, modified, deleted or added. Matching is fuzzy against the whole
+    other list, not by position, because one deleted sentence would shift
+    every index after it.
+
     Returns a list of dict rows: change_type, old_sentence, new_sentence,
-    similarity_score, materiality_score.
+    similarity_score, materiality_score, and word_changes for modified rows.
     """
     rows = []
 
-    for old_sentence in old_sentences: # comparing sentences in the old filing to the new one
-        matched_text, score, index = process.extractOne(old_sentence, new_sentences, scorer=fuzz.ratio)
+    for old_sentence in old_sentences:
+        match = process.extractOne(old_sentence, new_sentences, scorer=fuzz.ratio)
+        matched_text, score = (match[0], match[1]) if match else (None, 0)
 
-        if score >= 95: #scoring the sentences based on how much they've changed
-            rows.append({
-                "change_type": "unchanged",
-                "old_sentence": old_sentence,
-                "new_sentence": matched_text,
-                "similarity_score": score,
-                "materiality_score": score_change(old_sentence, score),
-            })
-        elif score >= 70:
-            rows.append({
-                "change_type": "modified",
-                "old_sentence": old_sentence,
-                "new_sentence": matched_text,
-                "similarity_score": score,
-                "materiality_score": score_change(old_sentence, score),
-            })
+        if score >= UNCHANGED_AT:
+            change_type = "unchanged"
+        elif score >= MODIFIED_AT:
+            change_type = "modified"
         else:
+            change_type = "deleted"
+
+        if change_type == "deleted":
             rows.append({
                 "change_type": "deleted",
                 "old_sentence": old_sentence,
@@ -54,11 +62,25 @@ def classify_and_score(old_sentences, new_sentences):
                 "similarity_score": score,
                 "materiality_score": score_added_or_deleted(old_sentence),
             })
+            continue
 
-    for new_sentence in new_sentences: # reverse pass over the new filing catches additions
-        matched_text, score, index = process.extractOne(new_sentence, old_sentences, scorer=fuzz.ratio)
+        row = {
+            "change_type": change_type,
+            "old_sentence": old_sentence,
+            "new_sentence": matched_text,
+            "similarity_score": score,
+            "materiality_score": score_change(old_sentence, score),
+        }
+        if change_type == "modified":
+            row["word_changes"] = word_diff(old_sentence, matched_text)
+        rows.append(row)
 
-        if score < 70:
+    # reverse pass: a new sentence with no close match in the old filing was added
+    for new_sentence in new_sentences:
+        match = process.extractOne(new_sentence, old_sentences, scorer=fuzz.ratio)
+        score = match[1] if match else 0
+
+        if score < MODIFIED_AT:
             rows.append({
                 "change_type": "added",
                 "old_sentence": None,
@@ -68,44 +90,3 @@ def classify_and_score(old_sentences, new_sentences):
             })
 
     return rows
-
-
-if __name__ == "__main__":
-    sentences_2025 = load_and_split("tests/fixtures/aapl_10k_2025_risk_factors.txt") # calling function and applying to sentences
-    sentences_2024 = load_and_split("tests/fixtures/aapl_10k_2024_risk_factors.txt")
-
-    print("2025 sentence count:", len(sentences_2025))
-    print("2024 sentence count:", len(sentences_2024))
-
-    rows = classify_and_score(sentences_2024, sentences_2025)
-
-    unchanged_count = 0
-    modified_count = 0
-    deleted_count = 0
-    added_count = 0
-
-    for row in rows:
-        if row["change_type"] == "unchanged":
-            unchanged_count += 1
-        elif row["change_type"] == "modified":
-            modified_count += 1
-            old_words = row["old_sentence"].split()
-            new_words = row["new_sentence"].split()
-            matcher = difflib.SequenceMatcher(None, old_words, new_words)
-            print(f'[MODIFIED] (sim {row["similarity_score"]:.1f} | material {row["materiality_score"]:.0f})')
-            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-                if tag != "equal":
-                    print(f"   {old_words[i1:i2]} -> {new_words[j1:j2]}")
-        elif row["change_type"] == "deleted":
-            deleted_count += 1
-        elif row["change_type"] == "added":
-            added_count += 1
-            print(f'[ADDED] ({row["similarity_score"]:.1f} | material {row["materiality_score"]:.0f}) {row["new_sentence"][:60]}')
-
-    print("Unchanged:", unchanged_count)
-    print("Modified:", modified_count)
-    print("Deleted: ", deleted_count)
-    print("Added: ", added_count)
-
-
-

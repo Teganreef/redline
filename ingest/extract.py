@@ -24,11 +24,12 @@ def extract_via_object(tenk_obj):
 def extract_via_regex(full_text):
     if not full_text:
         return None
-    match = ITEM_1A_REGEX.search(full_text)
-    if not match:
-        return None
-    text = match.group(1).strip()
-    return text or None
+    # A filing's table of contents also lists "Item 1A ... Item 1B", usually
+    # with nothing but a page number in between, so the first match is often
+    # the wrong one. The real section is the longest.
+    sections = [m.group(1).strip() for m in ITEM_1A_REGEX.finditer(full_text)]
+    longest = max(sections, key=len, default="")
+    return longest or None
 
 
 def extract_item_1a(tenk_obj=None, full_text=None):
